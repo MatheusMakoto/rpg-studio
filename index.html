@@ -1,0 +1,1043 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Lore & Character Sheet Studio</title>
+  
+  <!-- Tailwind CSS para estilização direta -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Babel para compilar o código React diretamente no navegador -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    /* Customização fina da barra de rolagem para combinar com o tema escuro */
+    ::-webkit-scrollbar {
+      width: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #020617;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1e1b4b;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #312e81;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+
+  <!-- Elemento onde o React vai renderizar o aplicativo -->
+  <div id="root"></div>
+
+  <!-- Script que carrega as dependências do React e roda o app -->
+  <script type="text/babel" data-type="module">
+    import React, { useState, useEffect } from 'https://esm.sh/react@18.2.0';
+    import ReactDOM from 'https://esm.sh/react-dom@18.2.0/client';
+    import { 
+      Sparkles, 
+      Swords, 
+      Heart, 
+      Award, 
+      Shield, 
+      Scroll, 
+      Download, 
+      RefreshCw, 
+      Trash2, 
+      User, 
+      BookOpen, 
+      Flame, 
+      Compass, 
+      Zap, 
+      Sliders,
+      Settings,
+      HelpCircle,
+      Copy,
+      Check,
+      Plus,
+      Minus
+    } from 'https://esm.sh/lucide-react@0.300.0';
+
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
+    import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
+    import { getFirestore, doc, setDoc, getDoc } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
+
+    // Configurações globais obrigatórias
+    const apiKey = ""; 
+    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'rpg-studio-app';
+
+    const saveHistoryToStorage = (historyList) => {
+      try {
+        const cleanHistory = historyList.map(item => {
+          if (item.imageUrl && item.imageUrl.startsWith('data:image')) {
+            return { 
+              ...item, 
+              imageUrl: 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=500&auto=format&fit=crop&q=60' 
+            };
+          }
+          return item;
+        });
+        localStorage.setItem('rpg_studio_history', JSON.stringify(cleanHistory));
+      } catch (e) {
+        console.warn("Storage quota exceeded. Tentando salvar versão compacta.", e);
+      }
+    };
+
+    function App() {
+      const [userPrompt, setUserPrompt] = useState('Guerreiro cibernético, melancólico, mestre em espadas laser, de poucas palavras.');
+      const [artStyle, setArtStyle] = useState('concept-art');
+      const [character, setCharacter] = useState(null);
+      const [loadingText, setLoadingText] = useState('');
+      const [loadingImage, setLoadingImage] = useState(false);
+      const [error, setError] = useState(null);
+      const [successToast, setSuccessToast] = useState(null);
+      const [configOpen, setConfigOpen] = useState(false);
+      const [customApiKey, setCustomApiKey] = useState('');
+      const [history, setHistory] = useState([]);
+      const [activeTab, setActiveTab] = useState('lore'); 
+      const [isEditing, setIsEditing] = useState(false); 
+
+      const [db, setDb] = useState(null);
+      const [auth, setAuth] = useState(null);
+      const [user, setUser] = useState(null);
+
+      const [recoveryCode, setRecoveryCode] = useState('');
+      const [loadingRecovery, setLoadingRecovery] = useState(false);
+
+      const [hpAmount, setHpAmount] = useState(10);
+      const [mpAmount, setMpAmount] = useState(10);
+      const [xpAmount, setXpAmount] = useState(100);
+
+      const [diceFormula, setDiceFormula] = useState('2d20 + 1d6 + FOR');
+      const [rollHistory, setRollHistory] = useState([]);
+      const [lastRoll, setLastRoll] = useState(null);
+
+      const [newItemName, setNewItemName] = useState('');
+      const [newItemType, setNewItemType] = useState('Arma');
+      const [newItemDesc, setNewItemDesc] = useState('');
+      const [newItemQty, setNewItemQty] = useState(1);
+      const [newItemFormula, setNewItemFormula] = useState('1d8 + FOR'); 
+      
+      const [potionType, setPotionType] = useState('HP'); 
+      const [potionRestoreAmount, setPotionRestoreAmount] = useState(20);
+
+      const [newSkillName, setNewSkillName] = useState('');
+      const [newSkillCost, setNewSkillCost] = useState('10 de Mana');
+      const [newSkillDesc, setNewSkillDesc] = useState('');
+
+      const attributeLabels = {
+        strength: { name: "Força", short: "FOR" },
+        dexterity: { name: "Destreza", short: "DES" },
+        constitution: { name: "Constituição", short: "CON" },
+        intelligence: { name: "Inteligência", short: "INT" },
+        wisdom: { name: "Sabedoria", short: "SAB" },
+        charisma: { name: "Carisma", short: "CAR" }
+      };
+
+      const artStyles = [
+        { id: 'concept-art', name: 'Concept Art', description: 'Arte conceitual detalhada e atmosférica' },
+        { id: 'anime', name: 'Anime/Manga', description: 'Estilo clássico de animação japonesa' },
+        { id: 'pixel-art', name: 'Pixel Art', description: 'Estilo retrô de jogos 16-bit' },
+        { id: 'realistic', name: 'Realista', description: 'Retrato cinematográfico ultradetalhado' },
+        { id: 'cyberpunk-neon', name: 'Cyberpunk Neon', description: 'Cores vibrantes e contraste futurista' },
+        { id: 'fantasy-oil', name: 'Pintura a Óleo', description: 'Fantasia clássica com pinceladas rústicas' }
+      ];
+
+      const quickPrompts = [
+        "Necromante steampunk, obcecado por relógios antigos, sarcástico.",
+        "Barda elfa, cosmopolita, usa um sintetizador mágico e é extremamente optimista.",
+        "Monge mercenário felino, caçador de recompensas do deserto, piromaníaco.",
+        "Paladino caído de uma ordem espacial, armadura pesada danificada, heróico."
+      ];
+
+      useEffect(() => {
+        if (firebaseConfig) {
+          try {
+            const app = initializeApp(firebaseConfig);
+            const firebaseAuth = getAuth(app);
+            const firestoreDb = getFirestore(app);
+            setAuth(firebaseAuth);
+            setDb(firestoreDb);
+
+            const initAuth = async () => {
+              if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                await signInWithCustomToken(firebaseAuth, __initial_auth_token);
+              } else {
+                await signInAnonymously(firebaseAuth);
+              }
+            };
+            initAuth();
+            const unsubscribe = onAuthStateChanged(firebaseAuth, setUser);
+            return () => unsubscribe();
+          } catch (e) {
+            console.error("Erro ao configurar Firebase:", e);
+          }
+        }
+      }, []);
+
+      useEffect(() => {
+        try {
+          const saved = localStorage.getItem('rpg_studio_history');
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            setHistory(parsed);
+            if (parsed.length > 0) {
+              setCharacter(parsed[0]);
+            }
+          }
+          const savedRolls = localStorage.getItem('rpg_studio_rolls');
+          if (savedRolls) {
+            setRollHistory(JSON.parse(savedRolls));
+          }
+        } catch (e) {
+          console.error("Erro ao carregar histórico", e);
+        }
+      }, []);
+
+      useEffect(() => {
+        if (successToast) {
+          const timer = setTimeout(() => setSuccessToast(null), 3500);
+          return () => clearTimeout(timer);
+        }
+      }, [successToast]);
+
+      const fetchWithRetry = async (url, options, maxRetries = 5) => {
+        let delay = 1000;
+        for (let i = 0; i < maxRetries; i++) {
+          try {
+            const res = await fetch(url, options);
+            if (res.ok) return await res.json();
+            
+            if (res.status === 429 || res.status >= 500) {
+              await new Promise(resolve => setTimeout(resolve, delay));
+              delay *= 2;
+            } else {
+              const errText = await res.text();
+              throw new Error(`Erro na API (${res.status}): ${errText}`);
+            }
+          } catch (err) {
+            if (i === maxRetries - 1) throw err;
+            await new Promise(resolve => setTimeout(resolve, delay));
+            delay *= 2;
+          }
+        }
+      };
+
+      const getActiveApiKey = () => {
+        if (customApiKey && customApiKey.trim() !== '') {
+          return customApiKey.trim();
+        }
+        return apiKey; 
+      };
+
+      const copyTextFallback = (textToCopy) => {
+        const el = document.createElement('textarea');
+        el.value = textToCopy;
+        el.style.position = 'fixed';
+        el.style.top = '0';
+        el.style.left = '0';
+        el.style.opacity = '0';
+        document.body.appendChild(el);
+        el.select();
+        try {
+          document.execCommand('copy');
+        } catch (err) {
+          console.error("Não foi possível copiar texto:", err);
+        }
+        document.body.removeChild(el);
+      };
+
+      const saveAndSyncCharacter = async (charData) => {
+        if (!charData) return;
+
+        let updatedChar = { ...charData };
+        if (!updatedChar.securityCode) {
+          updatedChar.securityCode = 'RPG-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+        }
+
+        setCharacter(updatedChar);
+        updateHistoryItem(updatedChar);
+
+        if (db && user) {
+          try {
+            let cloudChar = { ...updatedChar };
+            if (cloudChar.imageUrl && cloudChar.imageUrl.startsWith('data:image')) {
+              cloudChar.imageUrl = 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=500&auto=format&fit=crop&q=60';
+            }
+
+            const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'character_codes', updatedChar.securityCode);
+            await setDoc(docRef, cloudChar);
+          } catch (e) {
+            console.error("Erro ao salvar na nuvem:", e);
+          }
+        }
+
+        try {
+          const localCodes = localStorage.getItem('rpg_studio_codes') ? JSON.parse(localStorage.getItem('rpg_studio_codes')) : {};
+          let localChar = { ...updatedChar };
+          if (localChar.imageUrl && localChar.imageUrl.startsWith('data:image')) {
+            localChar.imageUrl = 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=500&auto=format&fit=crop&q=60';
+          }
+          localCodes[updatedChar.securityCode] = localChar;
+          localStorage.setItem('rpg_studio_codes', JSON.stringify(localCodes));
+        } catch (e) {
+          console.warn("Erro no localStorage:", e);
+        }
+
+        return updatedChar;
+      };
+
+      const generateCharacter = async () => {
+        if (!userPrompt.trim()) {
+          setError("Por favor, digite algumas palavras-chave para criar o seu personagem.");
+          return;
+        }
+
+        setLoadingText("Forjando alma, história e mana do personagem com a IA...");
+        setLoadingImage(false);
+        setError(null);
+        setCharacter(null);
+
+        const activeKey = getActiveApiKey();
+        const textModelUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${activeKey}`;
+
+        const systemPrompt = `Você é um mestre de RPG veterano, escritor criativo e designer de jogos. Seu trabalho é criar uma ficha balanceada. A saída deve ser estritamente JSON.`;
+
+        const userQuery = `Crie um personagem com base nas palavras-chave: "${userPrompt}". Estilo: ${artStyle}. Atributos de 3 a 20. HP balanceado (50-150), MP balanceado (20-150). Gere lore em 2 parágrafos. Gere de 3 a 4 habilidades e de 3 a 5 equipamentos iniciais. Gere prompt de imagem em inglês descritivo.`;
+
+        const responseSchema = {
+          type: "OBJECT",
+          properties: {
+            name: { type: "STRING" },
+            title: { type: "STRING" },
+            characterClass: { type: "STRING" },
+            attributes: {
+              type: "OBJECT",
+              properties: {
+                strength: { type: "INTEGER" },
+                dexterity: { type: "INTEGER" },
+                constitution: { type: "INTEGER" },
+                intelligence: { type: "INTEGER" },
+                wisdom: { type: "INTEGER" },
+                charisma: { type: "INTEGER" }
+              },
+              required: ["strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma"]
+            },
+            hpMax: { type: "INTEGER" },
+            mpMax: { type: "INTEGER" },
+            xpMax: { type: "INTEGER" },
+            lore: { type: "STRING" },
+            skills: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  name: { type: "STRING" },
+                  description: { type: "STRING" },
+                  cost: { type: "STRING" }
+                },
+                required: ["name", "description", "cost"]
+              }
+            },
+            equipment: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  name: { type: "STRING" },
+                  type: { type: "STRING" },
+                  description: { type: "STRING" },
+                  quantity: { type: "INTEGER" },
+                  formula: { type: "STRING" }
+                },
+                required: ["name", "type", "description", "quantity", "formula"]
+              }
+            },
+            imagePrompt: { type: "STRING" }
+          },
+          required: ["name", "title", "characterClass", "attributes", "hpMax", "mpMax", "xpMax", "lore", "skills", "equipment", "imagePrompt"]
+        };
+
+        const textPayload = {
+          contents: [{ parts: [{ text: userQuery }] }],
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          generationConfig: {
+            responseMimeType: "application/json",
+            responseSchema: responseSchema
+          }
+        };
+
+        try {
+          const textResult = await fetchWithRetry(textModelUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(textPayload)
+          });
+
+          let charData;
+          try {
+            const textResponse = textResult.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (!textResponse) throw new Error("A IA retornou vazio.");
+            charData = JSON.parse(textResponse);
+            
+            charData.hpCurrent = charData.hpMax;
+            charData.mpMax = charData.mpMax || 50;
+            charData.mpCurrent = charData.mpMax;
+            charData.xpCurrent = 0;
+            charData.level = 1; 
+            charData.artStyle = artStyle;
+            charData.equipment = charData.equipment || [];
+            charData.skills = charData.skills || [];
+            charData.securityCode = 'RPG-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+            
+          } catch (parseError) {
+            throw new Error("Falha ao estruturar os dados.");
+          }
+
+          setCharacter(charData);
+          setLoadingText("");
+          await generateAvatar(charData);
+
+        } catch (err) {
+          setError(err.message || "Erro de conexão com o servidor.");
+          setLoadingText("");
+          setLoadingImage(false);
+        }
+      };
+
+      const generateAvatar = async (charData) => {
+        setLoadingImage(true);
+        const activeKey = getActiveApiKey();
+        const imageUrl = `https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict?key=${activeKey}`;
+
+        const artStyleInstructions = {
+          'concept-art': 'conceptual digital painting, highly detailed, dramatic shadows',
+          'anime': 'modern anime style character portrait, beautiful lineart',
+          'pixel-art': 'detailed retro game sprite, limited palette',
+          'realistic': 'photorealistic character portrait, 85mm lens, cinematic lighting',
+          'cyberpunk-neon': 'cyberpunk dystopian portrait, neon illumination',
+          'fantasy-oil': 'gorgeous oil painting, classical renaissance portrait'
+        };
+
+        const finalImagePrompt = `${charData.imagePrompt}, close-up character portrait, styled as ${artStyleInstructions[charData.artStyle] || 'digital art'}, masterpiece, 4k`;
+
+        const imagePayload = {
+          instances: { prompt: finalImagePrompt },
+          parameters: { sampleCount: 1 }
+        };
+
+        try {
+          const imageResult = await fetchWithRetry(imageUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(imagePayload)
+          });
+
+          const base64Bytes = imageResult.predictions?.[0]?.bytesBase64Encoded;
+          if (!base64Bytes) throw new Error("Sem dados de imagem.");
+
+          const generatedImageUrl = `data:image/png;base64,${base64Bytes}`;
+          const updatedCharacter = { ...charData, imageUrl: generatedImageUrl };
+          await saveAndSyncCharacter(updatedCharacter);
+          setSuccessToast("Arte do herói materializada!");
+        } catch (err) {
+          const fallbackImage = `https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=500`;
+          const updatedCharacter = { ...charData, imageUrl: fallbackImage, imageGenerationFailed: true };
+          await saveAndSyncCharacter(updatedCharacter);
+          setError("Avatar temporariamente indisponível. Usando imagem alternativa.");
+        } finally {
+          setLoadingImage(false);
+        }
+      };
+
+      const regenerateLore = async () => {
+        if (!character) return;
+        setLoadingText("Reescrevendo a história...");
+        const activeKey = getActiveApiKey();
+        const textModelUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${activeKey}`;
+
+        const systemPrompt = `Você é um escritor criativo. Reescreva a lore em 2 parágrafos. Retorne estritamente JSON.`;
+        const userQuery = `Nome: ${character.name}, Classe: ${character.characterClass}, Lore anterior: ${character.lore}`;
+
+        const responseSchema = {
+          type: "OBJECT",
+          properties: { lore: { type: "STRING" } },
+          required: ["lore"]
+        };
+
+        try {
+          const textResult = await fetchWithRetry(textModelUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: userQuery }] }],
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              generationConfig: { responseMimeType: "application/json", responseSchema }
+            })
+          });
+
+          const textResponse = textResult.candidates?.[0]?.content?.parts?.[0]?.text;
+          const parsed = JSON.parse(textResponse);
+          const updated = { ...character, lore: parsed.lore };
+          await saveAndSyncCharacter(updated);
+          setSuccessToast("História recomposta!");
+        } catch (err) {
+          setError("Erro ao reescrever história.");
+        } finally {
+          setLoadingText("");
+        }
+      };
+
+      const updateHp = (amount) => {
+        if (!character) return;
+        const updated = { ...character, hpCurrent: Math.max(0, Math.min(character.hpMax, character.hpCurrent + amount)) };
+        saveAndSyncCharacter(updated);
+      };
+
+      const updateMp = (amount) => {
+        if (!character) return;
+        const maxMana = character.mpMax || 50;
+        const currentMana = character.mpCurrent !== undefined ? character.mpCurrent : maxMana;
+        const updated = { ...character, mpCurrent: Math.max(0, Math.min(maxMana, currentMana + amount)) };
+        saveAndSyncCharacter(updated);
+      };
+
+      const updateXp = (amount) => {
+        if (!character) return;
+        let newXp = character.xpCurrent + amount;
+        let newMax = character.xpMax;
+        let currentLevel = character.level || 1;
+        let leveledUp = false;
+
+        if (newXp >= character.xpMax) {
+          newXp = newXp - character.xpMax;
+          newMax = Math.round(character.xpMax * 1.5);
+          currentLevel += 1;
+          leveledUp = true;
+        } else if (newXp < 0) {
+          newXp = 0;
+        }
+
+        const updated = { 
+          ...character, 
+          xpCurrent: newXp, 
+          xpMax: newMax,
+          level: currentLevel,
+          hpMax: leveledUp ? character.hpMax + 15 : character.hpMax,
+          hpCurrent: leveledUp ? character.hpMax + 15 : character.hpCurrent,
+          mpMax: leveledUp ? (character.mpMax || 50) + 10 : (character.mpMax || 50),
+          mpCurrent: leveledUp ? (character.mpMax || 50) + 10 : (character.mpCurrent !== undefined ? character.mpCurrent : (character.mpMax || 50))
+        };
+
+        if (leveledUp) setSuccessToast(`NÍVEL ${currentLevel}!`);
+        saveAndSyncCharacter(updated);
+      };
+
+      const updateAttribute = (attrKey, amount) => {
+        if (!character) return;
+        const currentVal = character.attributes[attrKey] !== undefined ? character.attributes[attrKey] : 10;
+        const updatedVal = Math.max(1, Math.min(30, currentVal + amount));
+        const updated = {
+          ...character,
+          attributes: { ...character.attributes, [attrKey]: updatedVal }
+        };
+        saveAndSyncCharacter(updated);
+      };
+
+      const executeCalculatedRoll = (formulaString, sourceLabel) => {
+        let expression = formulaString.trim().toUpperCase();
+        if (!expression) return;
+
+        const diceBreakdown = [];
+        let processingExpr = expression;
+
+        const charMods = {
+          'FOR': character ? Math.floor(((character.attributes.strength || 10) - 10) / 2) : 0,
+          'DES': character ? Math.floor(((character.attributes.dexterity || 10) - 10) / 2) : 0,
+          'CON': character ? Math.floor(((character.attributes.constitution || 10) - 10) / 2) : 0,
+          'INT': character ? Math.floor(((character.attributes.intelligence || 10) - 10) / 2) : 0,
+          'SAB': character ? Math.floor(((character.attributes.wisdom || 10) - 10) / 2) : 0,
+          'CAR': character ? Math.floor(((character.attributes.charisma || 10) - 10) / 2) : 0,
+        };
+
+        Object.keys(charMods).forEach(key => {
+          const regex = new RegExp(`\\b${key}\\b`, 'g');
+          if (regex.test(processingExpr)) {
+            const val = charMods[key];
+            processingExpr = processingExpr.replace(regex, val >= 0 ? `+${val}` : `${val}`);
+            diceBreakdown.push({ name: `Mod ${key}`, detail: val >= 0 ? `+${val}` : `${val}`, value: val });
+          }
+        });
+
+        const diceRegex = /(\d*)[D](\d+)/g;
+        let match;
+        const matchesToRoll = [];
+
+        while ((match = diceRegex.exec(processingExpr)) !== null) {
+          matchesToRoll.push({
+            fullMatch: match[0],
+            count: match[1] === "" ? 1 : parseInt(match[1]),
+            sides: parseInt(match[2])
+          });
+        }
+
+        let rolledExpr = processingExpr;
+
+        matchesToRoll.forEach(item => {
+          const rolls = [];
+          for (let i = 0; i < item.count; i++) {
+            rolls.push(Math.floor(Math.random() * item.sides) + 1);
+          }
+          const sum = rolls.reduce((a, b) => a + b, 0);
+          rolledExpr = rolledExpr.replace(item.fullMatch, sum);
+          diceBreakdown.push({ name: item.fullMatch, detail: `[${rolls.join(' + ')}]`, value: sum });
+        });
+
+        const sanitizedMathExpr = rolledExpr.replace(/[^0-9+\-*/().\s]/g, '');
+        let finalSum = 0;
+        try {
+          finalSum = Function(`"use strict"; return (${sanitizedMathExpr})`)();
+        } catch (e) {
+          setError("Erro na fórmula.");
+          return;
+        }
+
+        const currentRoll = {
+          formula: `${sourceLabel} (${expression})`,
+          breakdown: diceBreakdown,
+          calculatedExpr: sanitizedMathExpr,
+          total: finalSum,
+          timestamp: new Date().toLocaleTimeString()
+        };
+
+        setLastRoll(currentRoll);
+        setRollHistory(prev => [currentRoll, ...prev].slice(0, 5));
+        setSuccessToast(`Dano / Teste: ${finalSum}! ⚔️`);
+      };
+
+      const addEquipment = () => {
+        if (!newItemName.trim()) return;
+        const newItem = {
+          name: newItemName,
+          type: newItemType,
+          description: newItemDesc || "Sem descrição.",
+          quantity: Math.max(1, newItemQty),
+          formula: newItemType === 'Arma' ? newItemFormula : '',
+          potionTarget: newItemType === 'Pocao' ? potionType : null,
+          potionRestoreValue: newItemType === 'Pocao' ? Number(potionRestoreAmount) : null
+        };
+        const updated = { ...character, equipment: [...(character.equipment || []), newItem] };
+        saveAndSyncCharacter(updated);
+        setNewItemName('');
+        setNewItemDesc('');
+      };
+
+      const deleteEquipment = (index) => {
+        const currentEq = [...(character.equipment || [])];
+        currentEq.splice(index, 1);
+        saveAndSyncCharacter({ ...character, equipment: currentEq });
+      };
+
+      const useEquipmentItem = (item, index) => {
+        if (item.quantity <= 0) return;
+        const updatedCharacter = { ...character };
+
+        if (item.type === 'Pocao') {
+          const target = item.potionTarget || 'HP';
+          const amount = item.potionRestoreValue || 20;
+
+          if (target === 'HP') {
+            updatedCharacter.hpCurrent = Math.max(0, Math.min(updatedCharacter.hpMax, (updatedCharacter.hpCurrent || 0) + amount));
+          } else {
+            const maxMana = updatedCharacter.mpMax || 50;
+            const currentMana = updatedCharacter.mpCurrent !== undefined ? updatedCharacter.mpCurrent : maxMana;
+            updatedCharacter.mpCurrent = Math.max(0, Math.min(maxMana, currentMana + amount));
+          }
+
+          const updatedEquipment = [...(updatedCharacter.equipment || [])];
+          if (updatedEquipment[index].quantity > 1) {
+            updatedEquipment[index].quantity -= 1;
+          } else {
+            updatedEquipment.splice(index, 1);
+          }
+          updatedCharacter.equipment = updatedEquipment;
+          saveAndSyncCharacter(updatedCharacter);
+          setSuccessToast(`Consumiu ${item.name}!`);
+        } else {
+          executeCalculatedRoll(item.formula || '1d6', item.name);
+        }
+      };
+
+      const addSkill = () => {
+        if (!newSkillName.trim()) return;
+        const newSkill = { name: newSkillName, cost: newSkillCost, description: newSkillDesc };
+        saveAndSyncCharacter({ ...character, skills: [...(character.skills || []), newSkill] });
+        setNewSkillName('');
+        setNewSkillDesc('');
+      };
+
+      const deleteSkill = (index) => {
+        const currentSkills = [...(character.skills || [])];
+        currentSkills.splice(index, 1);
+        saveAndSyncCharacter({ ...character, skills: currentSkills });
+      };
+
+      const appendToFormula = (val) => setDiceFormula(p => p ? `${p} + ${val}` : val);
+      const clearFormula = () => setDiceFormula('');
+
+      const handleFieldChange = (field, value) => {
+        const updated = { ...character, [field]: value };
+        saveAndSyncCharacter(updated);
+      };
+
+      const handleMaxChange = (field, value) => {
+        const num = Math.max(1, parseInt(value) || 0);
+        const currentField = field === 'hpMax' ? 'hpCurrent' : field === 'mpMax' ? 'mpCurrent' : 'xpCurrent';
+        const updated = {
+          ...character,
+          [field]: num,
+          [currentField]: Math.min(character[currentField] || 0, num)
+        };
+        saveAndSyncCharacter(updated);
+      };
+
+      const updateHistoryItem = (updatedChar, lookupName) => {
+        setHistory(prev => {
+          const nameToFind = lookupName || updatedChar.name;
+          const index = prev.findIndex(item => item.name === nameToFind);
+          if (index !== -1) {
+            const clone = [...prev];
+            clone[index] = updatedChar;
+            saveHistoryToStorage(clone);
+            return clone;
+          }
+          return prev;
+        });
+      };
+
+      const deleteHistoryItem = (name, e) => {
+        e.stopPropagation();
+        const updated = history.filter(item => item.name !== name);
+        setHistory(updated);
+        saveHistoryToStorage(updated);
+        if (character && character.name === name) {
+          setCharacter(updated[0] || null);
+        }
+      };
+
+      const copyJsonToClipboard = () => {
+        copyTextFallback(JSON.stringify(character, null, 2));
+        setSuccessToast("JSON copiado!");
+      };
+
+      const handleRecoverCharacter = async (codeToRecover) => {
+        const cleanCode = codeToRecover.trim().toUpperCase();
+        if (!cleanCode) return;
+        setLoadingRecovery(true);
+
+        try {
+          let recoveredChar = null;
+          if (db && user) {
+            const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'character_codes', cleanCode);
+            const docSnap = await getDoc(docRef);
+            if (docSnap.exists()) recoveredChar = docSnap.data();
+          }
+
+          if (recoveredChar) {
+            setCharacter(recoveredChar);
+            setSuccessToast("Ficha carregada via código!");
+          } else {
+            setError("Código não encontrado.");
+          }
+        } catch (err) {
+          setError("Erro na conexão de nuvem.");
+        } finally {
+          setLoadingRecovery(false);
+        }
+      };
+
+      const downloadPdf = () => {
+        window.print();
+      };
+
+      const maxMana = character ? (character.mpMax || 50) : 50;
+      const currentMana = character ? (character.mpCurrent !== undefined ? character.mpCurrent : maxMana) : 50;
+
+      return (
+        <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans antialiased">
+          
+          {successToast && (
+            <div className="fixed bottom-6 right-6 z-50 bg-emerald-600 text-white px-5 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-emerald-500/20">
+              <Check className="h-5 w-5 bg-emerald-500/30 rounded-full p-0.5" />
+              <span className="font-medium text-sm">{successToast}</span>
+            </div>
+          )}
+
+          <header className="border-b border-slate-800 bg-slate-900/60 backdrop-blur-md sticky top-0 z-40 px-6 py-4 flex items-center justify-between print:hidden">
+            <div className="flex items-center gap-3">
+              <div className="bg-gradient-to-tr from-purple-600 to-indigo-600 p-2 rounded-xl">
+                <Swords className="h-6 w-6 text-white" />
+              </div>
+              <div>
+                <h1 className="font-bold text-lg tracking-wide text-white">AI Lore & Character Sheet Studio</h1>
+                <p className="text-xs text-purple-400 font-semibold uppercase">Fichas de RPG Inteligentes</p>
+              </div>
+            </div>
+            <button onClick={() => setConfigOpen(true)} className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center gap-2 text-sm">
+              <Settings className="h-4 w-4" />
+              <span className="hidden md:inline">Configurações</span>
+            </button>
+          </header>
+
+          {configOpen && (
+            <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg p-6 space-y-4">
+                <h3 className="font-bold text-lg">Chave de API do Gemini (Opcional)</h3>
+                <input 
+                  type="password" 
+                  value={customApiKey}
+                  onChange={(e) => setCustomApiKey(e.target.value)}
+                  placeholder="Deixe em branco para usar a chave padrão..."
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-purple-600"
+                />
+                <div className="flex justify-end gap-2">
+                  <button onClick={() => setConfigOpen(false)} className="bg-purple-600 px-5 py-2 rounded-xl font-semibold text-sm hover:bg-purple-500">
+                    Salvar e Fechar
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <main className="flex-1 max-w-7xl w-full mx-auto p-4 md:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start print:block">
+            
+            {/* LADO ESQUERDO: PAINEL DE CRIAÇÃO */}
+            <section className="lg:col-span-5 space-y-6 print:hidden">
+              <div className="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-5 md:p-6 shadow-xl space-y-4">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-5 w-5 text-purple-400" />
+                  <h2 className="font-bold text-base text-white">Criar Personagem</h2>
+                </div>
+
+                <textarea 
+                  value={userPrompt}
+                  onChange={(e) => setUserPrompt(e.target.value)}
+                  placeholder="Ex: Mago do tempo cansado, cabelos cinzas, casaco azul marinho..."
+                  className="w-full h-24 bg-slate-950 border border-slate-800 focus:border-purple-500 rounded-xl p-3 text-slate-200 text-sm focus:outline-none resize-none"
+                />
+
+                <div className="grid grid-cols-2 gap-2">
+                  {artStyles.map((style) => (
+                    <button
+                      key={style.id}
+                      onClick={() => setArtStyle(style.id)}
+                      className={`text-left p-2.5 rounded-xl border text-xs ${
+                        artStyle === style.id ? 'border-purple-500 bg-purple-950/20' : 'border-slate-800 bg-slate-950/60 text-slate-400'
+                      }`}
+                    >
+                      <strong className="block">{style.name}</strong>
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  onClick={generateCharacter}
+                  disabled={loadingText || loadingImage}
+                  className="w-full py-3 bg-gradient-to-r from-purple-600 to-indigo-600 text-white rounded-xl font-bold hover:brightness-110 flex items-center justify-center gap-2 shadow-lg"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  <span>{loadingText || loadingImage ? "Conjurando..." : "Gerar Personagem"}</span>
+                </button>
+              </div>
+
+              {/* RECUPERAR FICHA */}
+              <div className="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-4 space-y-3">
+                <h3 className="font-bold text-xs uppercase tracking-wider text-slate-400">Recuperar por Código</h3>
+                <div className="flex gap-2">
+                  <input 
+                    type="text" 
+                    value={recoveryCode}
+                    onChange={(e) => setRecoveryCode(e.target.value)}
+                    placeholder="Ex: RPG-K8X1"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs uppercase text-slate-100 focus:outline-none"
+                  />
+                  <button onClick={() => handleRecoverCharacter(recoveryCode)} className="bg-purple-600 px-4 rounded-xl text-xs font-bold hover:bg-purple-500">
+                    Ir
+                  </button>
+                </div>
+              </div>
+
+              {/* ROLADOR DE DADOS */}
+              <div className="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-5 space-y-4">
+                <h3 className="font-bold text-sm">Rolar Dados</h3>
+                <div className="flex gap-2">
+                  <input 
+                    type="text" 
+                    value={diceFormula} 
+                    onChange={(e) => setDiceFormula(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none"
+                  />
+                  <button onClick={() => executeCalculatedRoll(diceFormula, 'Mesa')} className="bg-purple-600 px-4 rounded-xl text-xs font-bold hover:bg-purple-500">
+                    Rolar
+                  </button>
+                </div>
+                <div className="flex gap-1 flex-wrap">
+                  {['d4', 'd6', 'd8', 'd10', 'd12', 'd20', 'd100'].map(die => (
+                    <button key={die} onClick={() => appendToFormula(`1${die}`)} className="text-[10px] bg-slate-950 px-2 py-1 rounded border border-slate-800 font-mono">
+                      +{die.toUpperCase()}
+                    </button>
+                  ))}
+                  <button onClick={clearFormula} className="text-[10px] text-red-400 font-bold ml-auto px-2">Limpar</button>
+                </div>
+
+                {lastRoll && (
+                  <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl space-y-1">
+                    <span className="text-[10px] text-purple-400 font-mono block">{lastRoll.formula}</span>
+                    <strong className="text-2xl text-white block">{lastRoll.total}</strong>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* LADO DIREITO: FICHA TÉCNICA */}
+            <section className="lg:col-span-7 print:col-span-12">
+              {character ? (
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl print:bg-white print:text-black print:border-none">
+                  
+                  {character.hpCurrent === 0 && (
+                    <div className="absolute inset-0 bg-black/95 flex flex-col items-center justify-center p-6 text-center z-50">
+                      <div className="bg-red-950/40 border border-red-500 p-8 rounded-3xl max-w-sm space-y-4">
+                        <Flame className="h-12 w-12 text-red-500 mx-auto" />
+                        <h3 className="text-3xl font-black text-red-500 font-mono">GAME OVER</h3>
+                        <p className="text-xs text-red-200">Seu herói caiu! Seu HP chegou a zero.</p>
+                        <button onClick={() => updateHp(character.hpMax)} className="bg-red-600 px-6 py-2.5 rounded-xl font-bold text-xs uppercase hover:bg-red-500 text-white">
+                          Ressuscitar
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="p-5 md:p-6 space-y-6">
+                    <div className="flex flex-col md:flex-row justify-between items-start gap-4">
+                      <div>
+                        <span className="text-xs text-purple-400 font-bold uppercase tracking-widest">{character.characterClass} | Nível {character.level || 1}</span>
+                        <h2 className="font-black text-2xl text-white print:text-black">{character.name}</h2>
+                        <p className="text-xs text-slate-400 italic">"{character.title}"</p>
+                      </div>
+
+                      <div className="flex gap-1.5 print:hidden">
+                        <button onClick={() => setIsEditing(!isEditing)} className="p-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs text-slate-200">
+                          {isEditing ? "Salvar" : "Editar"}
+                        </button>
+                        <button onClick={downloadPdf} className="p-2 bg-purple-600 hover:bg-purple-500 rounded-lg text-xs text-white font-bold">
+                          Imprimir / PDF
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+                      <div className="md:col-span-5">
+                        <div className="aspect-square rounded-2xl overflow-hidden bg-slate-950 border border-slate-800">
+                          <img src={character.imageUrl || 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=500'} class="w-full h-full object-cover" />
+                        </div>
+                      </div>
+
+                      <div className="md:col-span-7 space-y-4">
+                        <div className="bg-slate-950/40 p-4 rounded-2xl border border-slate-800 space-y-3">
+                          
+                          {/* HP BAR */}
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-xs font-bold text-red-400">
+                              <span>HP (Vida)</span>
+                              <span>{character.hpCurrent} / {character.hpMax}</span>
+                            </div>
+                            <div className="h-2 bg-slate-900 rounded-full overflow-hidden">
+                              <div className="h-full bg-red-500 transition-all" style={{ width: `${(character.hpCurrent / character.hpMax) * 100}%` }} />
+                            </div>
+                            <div className="flex gap-1 mt-1 print:hidden">
+                              <button onClick={() => updateHp(-10)} className="text-[10px] bg-red-950/60 border border-red-900/30 text-red-400 px-2 py-0.5 rounded">-10</button>
+                              <button onClick={() => updateHp(10)} className="text-[10px] bg-emerald-950/60 border border-emerald-900/30 text-emerald-400 px-2 py-0.5 rounded">+10</button>
+                            </div>
+                          </div>
+
+                          {/* MP BAR */}
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-xs font-bold text-cyan-400">
+                              <span>MP (Mana)</span>
+                              <span>{currentMana} / {maxMana}</span>
+                            </div>
+                            <div className="h-2 bg-slate-900 rounded-full overflow-hidden">
+                              <div className="h-full bg-cyan-500 transition-all" style={{ width: `${(currentMana / maxMana) * 100}%` }} />
+                            </div>
+                            <div className="flex gap-1 mt-1 print:hidden">
+                              <button onClick={() => updateMp(-10)} className="text-[10px] bg-blue-950/60 border border-blue-900/30 text-blue-400 px-2 py-0.5 rounded">-10</button>
+                              <button onClick={() => updateMp(10)} className="text-[10px] bg-cyan-950/60 border border-cyan-900/30 text-cyan-400 px-2 py-0.5 rounded">+10</button>
+                            </div>
+                          </div>
+
+                        </div>
+
+                        {/* ATRIBUTOS */}
+                        <div className="grid grid-cols-3 gap-2">
+                          {Object.keys(attributeLabels).map(key => {
+                            const val = character.attributes[key] || 10;
+                            const mod = Math.floor((val - 10) / 2);
+                            return (
+                              <div key={key} className="bg-slate-950/30 border border-slate-800 rounded-xl p-2 text-center">
+                                <span className="text-[9px] text-slate-500 uppercase block font-bold">{attributeLabels[key].name}</span>
+                                <span className="text-base font-black text-slate-200">{val}</span>
+                                <span className="text-[9px] bg-purple-950/50 text-purple-300 block w-fit mx-auto px-1.5 py-0.5 rounded mt-0.5">
+                                  {mod >= 0 ? `+${mod}` : mod}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="border-t border-slate-800 pt-5 print:border-gray-300">
+                      <h3 className="text-sm font-bold text-purple-400 uppercase tracking-widest mb-2">História de Fundo</h3>
+                      <p className="text-xs text-slate-300 leading-relaxed print:text-black">{character.lore}</p>
+                    </div>
+
+                    <div className="border-t border-slate-800 pt-5 print:border-gray-300">
+                      <h3 className="text-sm font-bold text-purple-400 uppercase tracking-widest mb-3">Habilidades Especiais</h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {character.skills.map((skill, i) => (
+                          <div key={i} className="p-3 bg-slate-950/30 border border-slate-800 rounded-xl">
+                            <div className="flex justify-between items-center mb-1">
+                              <strong className="text-xs text-slate-200">{skill.name}</strong>
+                              <span className="text-[9px] bg-slate-900 border border-slate-800 text-slate-500 px-1.5 py-0.5 rounded">{skill.cost}</span>
+                            </div>
+                            <p className="text-[11px] text-slate-400 leading-normal">{skill.description}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-slate-900 border border-slate-800/80 rounded-2xl p-12 text-center">
+                  <Scroll className="h-10 w-10 text-slate-600 mx-auto animate-pulse" />
+                  <h3 className="font-bold text-base mt-4 text-slate-300">Nenhum herói conjurado</h3>
+                  <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">Insira uma ideia na caixa ao lado e clique em "Gerar" para criar uma nova história de RPG instantânea.</p>
+                </div>
+              )}
+            </section>
+
+          </main>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
